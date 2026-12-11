@@ -47,17 +47,22 @@ $GitId = 'Git.Git'
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 
-# The newest Visual Studio 2022 or later:
+# Select the newest Visual Studio 2022 or later, regardless of edition.
 # @{ Path; Name; Workload; Missing = workload and components it lacks }.
 function Find-VisualStudio {
     if (-not (Test-Path $vswhere)) { return $null }
-    $all = @(& $vswhere -products * -version '[17.0,)' -sort -format json | ConvertFrom-Json)
-    if (-not $all) { return $null }
-    $vs = $all[0]
+
+    # -latest makes vswhere return one instance, rather than a JSON array
+    # containing every installed Visual Studio instance.
+    $vs = & $vswhere -products '*' -version '[17.0,)' -latest -format json | ConvertFrom-Json
+    if (-not $vs) { return $null }
+
     $workload = if ($VsWorkloads.ContainsKey($vs.productId)) { $VsWorkloads[$vs.productId] } else { $VsWorkloads['other'] }
-    # Each one asked of vswhere; the instance found must be among those that have it.
+    # Check whether the selected (latest) instance has each requirement.
+    # Do not use -latest here: -requires filters the instances first, and
+    # could otherwise return an older instance that has the component.
     $missing = @(@($workload) + @($VsComponents.Keys) | Where-Object {
-        $with = @(& $vswhere -products * -version '[17.0,)' -requires $_ -property installationPath)
+        $with = @(& $vswhere -products '*' -version '[17.0,)' -requires $_ -property installationPath)
         $with -notcontains $vs.installationPath
     })
     [pscustomobject]@{ Path = $vs.installationPath; Name = $vs.displayName; Workload = $workload; Missing = $missing }
@@ -131,10 +136,12 @@ if (-not $Yes) {
 
 # Arguments for Visual Studio's installer: the workload and components, a
 # progress window without questions, no restart.
+# --wait is not supported if VSC is already installed, but it is not needed
+# as it is specified in Start-Process
 function Get-VsArguments([string] $workload) {
     $a = @('--add', $workload, '--includeRecommended')
     foreach ($c in $VsComponents.Keys) { $a += @('--add', $c) }
-    $a + @('--passive', '--wait', '--norestart')
+    $a + @('--passive', '--norestart')
 }
 
 if (-not $vs) {
